@@ -19,28 +19,54 @@ export function detectLanguage(text: string): "hinglish" | "hindi" | "english" |
     return "hindi";
   }
 
-  // 2. Comprehensive Romanized Hindi / Hinglish vocabulary and grammatical particles
-  const hinglishTokens = [
-    // Prepositions / Case markers
-    "ke", "ki", "ka", "ko", "se", "me", "mein", "pe", "par", "aur", "bhi", "toh", "ya",
-    // Pronouns
-    "mujhe", "mera", "meri", "mere", "hum", "hume", "hamara", "aap", "tum", "tera", "teri", "unhe", "inka",
-    // Verbs / Auxiliaries
-    "karo", "karna", "krdo", "krna", "kar", "karte", "karne", "batao", "banao", "chahiye",
-    "hai", "hain", "hoga", "hogi", "honge", "tha", "thi", "the",
-    "dekho", "shuru", "chal", "rha", "raha", "rahi", "rahe",
-    // Question / Modifiers
-    "kya", "kaise", "kab", "kahan", "kyun", "kitna", "kitne", "sabse", "pehle", "baad", "wala", "wali"
-  ];
+  // 2. Unambiguous Romanized Hindi / Hinglish vocabulary (excludes English words like "me", "the", "in", "to")
+  const strongHinglishTokens = new Set([
+    // Pronouns & possessives
+    "mujhe", "mujhko", "mera", "meri", "mere", "hume", "humein", "hamara", "hamari", "hamare",
+    "aap", "aapka", "aapki", "aapke", "tum", "tumhara", "tera", "teri", "unhe", "inka", "apna", "apni", "apne",
+    // Verbs & auxiliaries
+    "karo", "karna", "karni", "karne", "krdo", "krna", "kro", "karte", "karti",
+    "batao", "bataiye", "batana", "batayo", "banao", "banaiye", "banana", "dikhao", "dikhaiye",
+    "chahiye", "chaiye", "hai", "hain", "hoga", "hogi", "honge", "tha", "thi",
+    "dekho", "shuru", "raha", "rahi", "rahe", "rha", "rhi", "rhe",
+    "bhej", "bhejo", "bhejna", "bhejiye", "likho", "likhna", "samjhao", "padhai",
+    // Question words, conjunctions & postpositions
+    "kya", "kaise", "kaisa", "kaisi", "kab", "kahan", "kyun", "kyu", "kitna", "kitne", "kitni",
+    "sabse", "pehle", "baad", "wala", "wali", "wale", "mein", "mai", "aur", "bhi", "toh",
+    "nahi", "nhi", "zaroor", "kripya", "liye", "baare", "sath", "saath", "kuch", "koi", "yeh", "woh",
+  ]);
 
-  const words = text.toLowerCase().split(/[\s,?.!;:()[\]"']+/).filter(Boolean);
-  const hinglishMatchCount = words.filter(w => hinglishTokens.includes(w)).length;
+  // Short Romanized Hindi case markers / particles (require >= 2 matches if no strong token is present)
+  const particleHinglishTokens = new Set([
+    "ke", "ki", "ka", "ko", "se", "pe", "par", "ya", "kar", "hum", "ek", "ab",
+  ]);
 
-  if (hinglishMatchCount >= 2 || (words.length <= 6 && hinglishMatchCount >= 1)) {
+  const words = text.toLowerCase().split(/[\s,?.!;:()[\]"'`/\\-]+/).filter(Boolean);
+  let strongMatches = 0;
+  let particleMatches = 0;
+  for (const w of words) {
+    if (strongHinglishTokens.has(w)) strongMatches++;
+    else if (particleHinglishTokens.has(w)) particleMatches++;
+  }
+
+  if (strongMatches >= 1 || particleMatches >= 2) {
     return "hinglish";
   }
 
   return "english";
+}
+
+/**
+ * Explicit non-negotiable LLM instruction locking the reply language to the user's latest message.
+ */
+export function languageInstruction(lang: "hinglish" | "hindi" | "english" | "multilingual"): string {
+  if (lang === "hindi") {
+    return "STRICT LANGUAGE RULE: The user's latest message is in HINDI (देवनागरी). You MUST respond strictly in clear, natural Hindi using Devanagari script (देवनागरी लिपि में ही उत्तर दें). Do NOT reply in English or Romanized Hinglish (only proper nouns/acronyms like university names, IELTS, TOEFL, MSc may stay in Latin script if needed). Ignore any English or Hinglish used in earlier turns.";
+  }
+  if (lang === "hinglish") {
+    return "STRICT LANGUAGE RULE: The user's latest message is in HINGLISH (conversational Hindi-English in Roman script). Respond naturally in Hinglish (Roman script), NOT pure formal English and NOT pure Devanagari.";
+  }
+  return "STRICT LANGUAGE RULE: The user's latest message is in ENGLISH. You MUST respond strictly in 100% pure, natural English ONLY. Do NOT use ANY Hindi or Hinglish words (such as 'hai', 'mein', 'ke', 'aap', 'karna', 'ek', 'aur'), even if previous messages in the conversation transcript used Hindi or Hinglish.";
 }
 
 /**

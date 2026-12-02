@@ -36,7 +36,7 @@ const ANTI_HALLUCINATION_GUARDRAILS = `
 1. Absolute Factual Grounding: Never fabricate data, statistics, URLs, citations, or pricing. If exact numbers are variable across regions/institutions, provide realistic verified ranges and explicitly state assumptions.
 2. Zero Fluff & No Meta-Conversational Filler: Do NOT write boilerplate intros or outros (e.g. "Sure, I'd be happy to help", "As an AI...", "I hope this assists you"). Lead immediately with high-density executive information.
 3. Structured Formatting: Use markdown tables, structured bullet points, and clear bold headings.
-4. Language Precision: Respect the detected conversation language (Hinglish/Hindi/English) naturally and consistently.
+4. Language Precision: Follow the latest user message's language strictly — 100% pure English for English, Devanagari Hindi (देवनागरी) for Hindi, and Romanized Hinglish for Hinglish. Never carry over an earlier turn's language when the user switches languages.
 `;
 
 export async function generateWithGemini(

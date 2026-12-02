@@ -6,6 +6,7 @@ import type { Bot, Room } from "../../shared/types.ts";
 import { saveRoom, getRoom, listRooms } from "../db.ts";
 import { readRoomMemory, writeRoomMemory } from "../memory-files.ts";
 import { routeLLMRequest } from "../models/model-router.ts";
+import { detectLanguage, languageInstruction } from "../orchestrator/chief-of-staff.ts";
 
 export interface RoomCollaborationMessage {
   id: string;
@@ -115,7 +116,8 @@ export async function executeRoomCollaboration(
   const roomName = room?.name || "Collaboration Room";
   const roomTopic = room?.topic || "Autonomous Team Collaboration";
   const maxDepth = options.maxDepth ?? 3;
-  const lang = options.preferredLanguage || "english";
+  const lang = options.preferredLanguage || detectLanguage(userGoal);
+  const langRule = languageInstruction(lang);
 
   const botsMap = new Map(roster.map((b) => [b.id, b]));
   const handlesMap = new Map(roster.map((b) => [b.handle.toLowerCase(), b]));
@@ -150,7 +152,7 @@ export async function executeRoomCollaboration(
 
     const systemPrompt = `You are ${bot.name} (${bot.title}), acting in the "${roomName}" collaborative room.
 Room Topic: "${roomTopic}".
-Language Preference: ${lang.toUpperCase()}.
+${langRule}
 
 Role Directives:
 ${bot.instructions}

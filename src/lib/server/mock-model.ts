@@ -4,6 +4,7 @@
 // asks a question card, and "open <url>" drives the browser (which asks first).
 import { MastraLanguageModelV2Mock } from "@mastra/core/test-utils/llm-mock";
 import { routeLLMRequest } from "./models/model-router.ts";
+import { detectLanguage, languageInstruction } from "./orchestrator/chief-of-staff.ts";
 
 type Part = Record<string, unknown>;
 type PromptMessage = { role: string; content: unknown };
@@ -87,14 +88,19 @@ export function createMockModel(botName: string) {
         const toolResult = typeof content === "string" ? content : JSON.stringify(content ?? "");
 
         // Find the user's original query
-        const lines = lastUserText(prompt).split("\n").filter(Boolean);
+        const rawLastUser = lastUserText(prompt);
+        const isRoomTurn = rawLastUser.startsWith("[Group room ");
+        const lines = rawLastUser.split("\n").filter(Boolean);
         const personLine = lines.filter((l) => l.startsWith("Person: ")).pop();
-        const originalUserPrompt = personLine ? personLine.slice("Person: ".length) : (lines.pop() ?? "");
+        const originalUserPrompt = isRoomTurn
+          ? (personLine ? personLine.slice("Person: ".length) : (lines.pop() ?? ""))
+          : rawLastUser.trim();
 
         let toolFollowUpReply = "";
         try {
           const isShort = /short/i.test(toolResult);
           const isDetailed = /detailed/i.test(toolResult);
+          const langRule = languageInstruction(detectLanguage(originalUserPrompt));
 
           let formatDirective = "";
           if (isShort) {
@@ -107,8 +113,9 @@ export function createMockModel(botName: string) {
             `Original inquiry: "${originalUserPrompt}".
 User's format preference: "${toolResult}".
 Directive: ${formatDirective}
-Answer the user's inquiry directly now adhering strictly to their chosen length and format.`,
-            `You are ${botName} in OpenCrewBot 2.0 Autonomous AI Workforce for MeetUniversity. Always respect the user's chosen response length (short vs detailed) strictly.`,
+${langRule}
+Answer the user's inquiry directly now adhering strictly to their chosen length, format, and language.`,
+            `You are ${botName} in OpenCrewBot 2.0 Autonomous AI Workforce for MeetUniversity. Always respect the user's chosen response length (short vs detailed) strictly.\n\n${langRule}`,
             {
               taskCategory: "synthesis",
               temperature: 0.15,
@@ -142,10 +149,14 @@ Answer the user's inquiry directly now adhering strictly to their chosen length 
         ]),
       });
 
-      // Room turns wrap the room's new lines; use the person's latest line.
-      const lines = lastUserText(prompt).split("\n").filter(Boolean);
+      // Room turns wrap the room's new lines; in DMs preserve the full user message.
+      const rawUserText = lastUserText(prompt);
+      const isRoomPrompt = rawUserText.startsWith("[Group room ");
+      const lines = rawUserText.split("\n").filter(Boolean);
       const personLine = lines.filter((l) => l.startsWith("Person: ")).pop();
-      const said = personLine ? personLine.slice("Person: ".length) : (lines.pop() ?? "");
+      const said = isRoomPrompt
+        ? (personLine ? personLine.slice("Person: ".length) : (lines.pop() ?? ""))
+        : rawUserText.trim();
       const remember = said.match(/remember (?:that )?(.+)/i);
       if (remember && tools.has("memory_add")) return toolCall("memory_add", { note: remember[1] });
       if (/\bask me\b/i.test(said) && tools.has("ask_user")) {
@@ -229,17 +240,21 @@ Answer the user's inquiry directly now adhering strictly to their chosen length 
         return { stream: streamOf([...start, ...textParts(replyText), { type: "finish", finishReason: "stop", usage }]) };
       }
 
-      // Call real live Multi-Model Engine (Gemini / Groq) with Multi-Turn Context!
+      // Call real live Multi-Model Engine (Gemini / Groq) with Multi-Turn Context & Strict Latest-Turn Language Lock!
       let reply = "";
       try {
+        const lang = detectLanguage(said);
+        const langRule = languageInstruction(lang);
         const history = formatConversationTranscript(prompt);
-        const contextualPrompt = history
-          ? `[Conversation Transcript]\n${history}\n\n[Latest User Reply]\n${said}\n\nContinue the conversation based on the transcript above. If the user is responding to a previous question (such as an email recipient, subject, or repository), address that directly. If an email address or necessary detail is still missing, politely ask for it. Always mirror the user's language (Hindi, Hinglish, or English).`
-          : said;
+        const contextualPrompt = isRoomPrompt
+          ? `${rawUserText}\n\n${langRule}`
+          : history
+          ? `[Conversation Transcript (for factual context ONLY — ignore earlier language if user switched)]\n${history}\n\n[Latest User Message]\n${said}\n\n${langRule}\nContinue the conversation based on the factual context above, addressing the user's latest message directly.`
+          : `${said}\n\n${langRule}`;
 
         const res = await routeLLMRequest(
           contextualPrompt,
-          `You are ${botName} in OpenCrewBot 2.0 Autonomous AI Workforce for MeetUniversity. Respond contextually to multi-turn dialogue. Never output disconnected generic corporate summaries when answering a follow-up query. Keep language natural, professional, and matching the user's exact tongue. Structure answers cleanly and always conclude every section and sentence completely without cutting off.`,
+          `You are ${botName} in OpenCrewBot 2.0 Autonomous AI Workforce for MeetUniversity. Respond contextually to multi-turn dialogue. Never output disconnected generic corporate summaries when answering a follow-up query. Structure answers cleanly and always conclude every section and sentence completely without cutting off.\n\n${langRule}`,
           {
             taskCategory: "synthesis",
             temperature: 0.15,

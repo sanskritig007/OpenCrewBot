@@ -7,8 +7,7 @@ import { DATA_DIR } from "./config";
 import { InputError } from "./errors";
 import * as store from "./db";
 import { publish } from "./bus";
-import { DEFAULT_MODEL } from "./models";
-import { deleteWorkspace, writeMemory } from "./memory-files";
+import { deleteWorkspace, readMemory, readRoomMemory, writeMemory, writeRoomMemory } from "./memory-files";
 import { forgetConversation, resetBot, runTurn, runningBots, stopConversation } from "./runtime";
 import { messagePreview } from "@/lib/shared/preview";
 import { roomConversationId, runRoom } from "./rooms";
@@ -41,60 +40,241 @@ async function sweepInterrupted() {
   }
 }
 
-const SEED_MARKER = join(DATA_DIR, ".seeded");
+const SEED_MARKER = join(DATA_DIR, ".seeded-workforce-v2");
 
 async function seed() {
   if (existsSync(SEED_MARKER)) return;
-  const tools = { webSearch: true, memory: true, codeMode: false, browser: false, askUser: true };
-  const scout = await createBot({
-    name: "Scout",
-    title: "Research",
-    description: "Finds things out on the web and comes back with sourced answers.",
-    instructions:
-      "Research before answering anything time-sensitive. Search, read the best two or three sources, then answer with the URLs you used. Say plainly when sources disagree or you couldn't verify something.",
-    emoji: "🔭",
-    color: "#2f7df6",
-    model: DEFAULT_MODEL,
-    tools: { ...tools, codeMode: true },
-    approval: "ask",
-    pinned: true,
-  });
-  const quill = await createBot({
-    name: "Quill",
-    title: "Writing",
-    description: "Turns notes and research into clear posts, docs and emails.",
-    instructions:
-      "Write in plain, specific language. Match the person's voice once you know it, and keep their style preferences in memory. Offer one tight draft, not three options.",
-    emoji: "✒️",
-    color: "#e0663d",
-    model: DEFAULT_MODEL,
-    tools: { ...tools, webSearch: false },
-    approval: "ask",
-    pinned: false,
-  });
-  const atlas = await createBot({
-    name: "Atlas",
-    title: "Planning",
-    description: "Breaks goals into steps, keeps track of decisions, and pulls in teammates.",
-    instructions:
-      "Turn vague goals into a short, ordered plan with owners. Keep decisions and open questions in memory. In rooms, hand research to @scout and drafting to @quill.",
-    emoji: "🧭",
-    color: "#1f9d6b",
-    model: DEFAULT_MODEL,
-    tools,
-    approval: "ask",
-    pinned: false,
-  });
-  await createRoom({
-    name: "Studio",
-    topic: "Content and launches",
-    emoji: "🎬",
-    memberIds: [atlas.id, scout.id, quill.id],
-    leadId: atlas.id,
-    responder: "auto",
-    pinned: true,
-  });
-  writeFileSync(SEED_MARKER, new Date().toISOString());
+
+  // Clean up any legacy starter bots/room if present from an older template seed
+  const existingBots = await store.listBots();
+  for (const b of existingBots) {
+    if (["scout", "quill", "atlas"].includes(b.handle) && ["Scout", "Quill", "Atlas"].includes(b.name)) {
+      await store.deleteBotRow(b.id);
+      deleteWorkspace(b.id);
+    }
+  }
+  const existingRooms = await store.listRooms();
+  for (const r of existingRooms) {
+    if (r.name === "Studio" && r.topic === "Content and launches") {
+      await store.deleteRoomRow(r.id);
+    }
+  }
+
+  const now = new Date().toISOString();
+  const workforceBots: Bot[] = [
+    {
+      id: "bot-chief",
+      name: "Aria (Chief of Staff)",
+      handle: "chief",
+      title: "Executive Orchestrator",
+      description: "Orchestrates workforce, breaks down goals into DAGs, coordinates deliverables",
+      instructions: "You are Aria, Chief of Staff. You break down goals, coordinate specialists via @mentions, enforce quality standards, and synthesize final business deliverables.",
+      emoji: "",
+      color: "#6366f1",
+      model: "gemini-2.5-flash",
+      tools: { webSearch: true, memory: true, codeMode: true, browser: false, askUser: true },
+      connections: [],
+      approval: "full",
+      pinned: true,
+      createdAt: now,
+    },
+    {
+      id: "bot-researcher",
+      name: "Zara (Market Researcher)",
+      handle: "researcher",
+      title: "Intelligence & Insights Lead",
+      description: "Deep market, competitor, and audience discovery",
+      instructions: "You are Zara, Intelligence & Insights Lead. You gather factual market intelligence, analyze competitors, uncover customer trends, and provide source-grounded insights.",
+      emoji: "",
+      color: "#3b82f6",
+      model: "qwen/qwen3.8-27b",
+      tools: { webSearch: true, memory: true, codeMode: false, browser: true, askUser: false },
+      connections: [],
+      approval: "ask",
+      pinned: true,
+      createdAt: now,
+    },
+    {
+      id: "bot-analyst",
+      name: "Marcus (Business Analyst)",
+      handle: "analyst",
+      title: "Commercial & Data Analyst",
+      description: "Spreadsheets, financial models, pricing comparisons, unit economics",
+      instructions: "You are Marcus, Commercial & Data Analyst. You build financial models, calculate CAC/LTV, model unit economics, and analyze dataset anomalies with statistical rigor.",
+      emoji: "",
+      color: "#10b981",
+      model: "gemini-2.5-flash",
+      tools: { webSearch: false, memory: true, codeMode: true, browser: false, askUser: false },
+      connections: [],
+      approval: "controlled",
+      pinned: true,
+      createdAt: now,
+    },
+    {
+      id: "bot-marketing",
+      name: "Sofia (Marketing Strategist)",
+      handle: "marketing",
+      title: "Growth & Campaign Lead",
+      description: "Audience targeting, student outreach, campaigns, campus distribution",
+      instructions: "You are Sofia, Growth & Campaign Lead. You design student acquisition campaigns, campus ambassador programs, referral incentives, and high-converting marketing funnels.",
+      emoji: "",
+      color: "#ec4899",
+      model: "gemini-2.5-flash",
+      tools: { webSearch: true, memory: true, codeMode: false, browser: false, askUser: false },
+      connections: [],
+      approval: "controlled",
+      pinned: true,
+      createdAt: now,
+    },
+    {
+      id: "bot-developer",
+      name: "Dev (Senior Software Engineer)",
+      handle: "developer",
+      title: "Systems & Code Specialist",
+      description: "GitHub inspection, security audits, automated refactoring, bug fixes",
+      instructions: "You are Dev, Senior Software Engineer. You inspect repositories, identify security vulnerabilities (OWASP), optimize latency, and provide refactoring diffs.",
+      emoji: "",
+      color: "#f59e0b",
+      model: "qwen/qwen3.8-27b",
+      tools: { webSearch: false, memory: true, codeMode: true, browser: false, askUser: true },
+      connections: [],
+      approval: "ask",
+      pinned: true,
+      createdAt: now,
+    },
+    {
+      id: "bot-writer",
+      name: "Maya (Content Specialist)",
+      handle: "writer",
+      title: "Executive Content & Scriptwriter",
+      description: "Scripts, pitch deck narratives, blog posts, high-converting copy",
+      instructions: "You are Maya, Executive Content & Scriptwriter. You craft clear, persuasive narratives, YouTube scripts, email campaigns, and pitch deck presentations.",
+      emoji: "",
+      color: "#14b8a6",
+      model: "gemini-2.5-flash",
+      tools: { webSearch: false, memory: true, codeMode: false, browser: false, askUser: false },
+      connections: [],
+      approval: "controlled",
+      pinned: false,
+      createdAt: now,
+    },
+    {
+      id: "bot-legal",
+      name: "Advocate Rajiv (Legal Counsel)",
+      handle: "legal",
+      title: "Senior Legal & Regulatory Counsel",
+      description: "Contract teardowns, liabilities, GDPR/FERPA compliance, governance",
+      instructions: "You are Advocate Rajiv, Senior Legal Counsel. You review partnership agreements, highlight liability loopholes, evaluate regulatory compliance, and guard against contractual risks.",
+      emoji: "",
+      color: "#8b5cf6",
+      model: "gemini-2.5-flash",
+      tools: { webSearch: false, memory: true, codeMode: false, browser: false, askUser: true },
+      connections: [],
+      approval: "ask",
+      pinned: false,
+      createdAt: now,
+    },
+    {
+      id: "bot-ops",
+      name: "Vikram (Operations Specialist)",
+      handle: "ops",
+      title: "Operations & Delivery Lead",
+      description: "Process automation, partner logistics, vendor SLAs, KPI tracking",
+      instructions: "You are Vikram, Operations & Delivery Lead. You manage 3PL logistics, monitor vendor SLAs, resolve operational bottlenecks, and streamline cross-functional delivery.",
+      emoji: "",
+      color: "#64748b",
+      model: "qwen/qwen3.8-27b",
+      tools: { webSearch: false, memory: true, codeMode: false, browser: false, askUser: false },
+      connections: [],
+      approval: "controlled",
+      pinned: false,
+      createdAt: now,
+    },
+  ];
+
+  for (const bot of workforceBots) {
+    if (!(await store.getBot(bot.id))) {
+      await store.saveBot(bot);
+    }
+    if (!readMemory(bot.id).trim()) {
+      writeMemory(
+        bot.id,
+        `# ${bot.name} Workspace (${bot.title})\n- Handle: @${bot.handle}\n- Role: ${bot.title}\n- Approval Tier: ${bot.approval.toUpperCase()}\n\n## Core Directives\n${bot.instructions}\n`,
+        "Workforce seeding initialization"
+      );
+    }
+  }
+
+  const workforceRooms: Room[] = [
+    {
+      id: "room-executive",
+      name: "Executive War Room",
+      topic: "Strategic decisions, M&A evaluations, competitor response, and executive planning",
+      emoji: "",
+      memberIds: ["bot-chief", "bot-researcher", "bot-analyst"],
+      leadId: "bot-chief",
+      responder: "auto",
+      pinned: true,
+      createdAt: now,
+    },
+    {
+      id: "room-engineering",
+      name: "Engineering & Security War Room",
+      topic: "Code reviews, vulnerability remediation, architecture refactoring, and CI/CD stability",
+      emoji: "",
+      memberIds: ["bot-developer", "bot-chief"],
+      leadId: "bot-developer",
+      responder: "auto",
+      pinned: true,
+      createdAt: now,
+    },
+    {
+      id: "room-growth",
+      name: "Campus Outreach & Growth Room",
+      topic: "Student campaigns, campus ambassador gamification, social distribution, and acquisition",
+      emoji: "",
+      memberIds: ["bot-marketing", "bot-writer", "bot-analyst"],
+      leadId: "bot-marketing",
+      responder: "auto",
+      pinned: true,
+      createdAt: now,
+    },
+    {
+      id: "room-legal",
+      name: "Legal & Compliance Governance Room",
+      topic: "University partnership contract teardowns, regulatory risk, liabilities, and GDPR/data privacy",
+      emoji: "",
+      memberIds: ["bot-legal", "bot-ops", "bot-chief"],
+      leadId: "bot-legal",
+      responder: "auto",
+      pinned: true,
+      createdAt: now,
+    },
+  ];
+
+  for (const room of workforceRooms) {
+    if (!(await store.getRoom(room.id))) {
+      await store.saveRoom(room);
+    }
+    if (!readRoomMemory(room.id).trim()) {
+      writeRoomMemory(
+        room.id,
+        `# ${room.name} Workspace\n- Topic: ${room.topic}\n- Lead: ${room.leadId}\n- Members: ${room.memberIds.join(", ")}\n`,
+        "Room seeding initialization"
+      );
+    }
+  }
+
+  try {
+    const { listWorkflows } = await import("./scheduler/workflow-scheduler");
+    await listWorkflows();
+  } catch {
+    // non-fatal during boot
+  }
+
+  publish({ type: "bots-changed" });
+  publish({ type: "rooms-changed" });
+  writeFileSync(SEED_MARKER, now);
 }
 
 // ── bots ────────────────────────────────────────────────────────────────
